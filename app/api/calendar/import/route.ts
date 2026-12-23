@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getProviderToken } from "@/lib/auth-token";
-import { createClient } from "@/lib/supabase/server";
 import { gfetch } from "@/lib/google-fetch";
 import { parseIcs, type IcsEvent } from "@/lib/ics";
 
@@ -34,7 +33,6 @@ function buildGoogleResource(ev: IcsEvent): Record<string, unknown> | null {
 export async function POST(request: NextRequest) {
   const auth = await getProviderToken();
   if ("error" in auth) return auth.error;
-  const supabase = await createClient();
 
   const body = (await request.json()) as {
     calendarId?: string;
@@ -66,7 +64,6 @@ export async function POST(request: NextRequest) {
 
       if (ev.uid) {
         const lookup = await gfetch(
-          supabase,
           token,
           `${GCAL}/${calId}/events?iCalUID=${encodeURIComponent(ev.uid)}&showDeleted=false&maxResults=1`
         );
@@ -77,7 +74,6 @@ export async function POST(request: NextRequest) {
           };
           if (items && items.length > 0) {
             const patch = await gfetch(
-              supabase,
               token,
               `${GCAL}/${calId}/events/${encodeURIComponent(items[0].id)}`,
               { method: "PATCH", headers: json, body: JSON.stringify(resource) }
@@ -89,7 +85,6 @@ export async function POST(request: NextRequest) {
           }
         }
         const importRes = await gfetch(
-          supabase,
           token,
           `${GCAL}/${calId}/events/import`,
           {
@@ -103,7 +98,6 @@ export async function POST(request: NextRequest) {
         else failed++;
       } else {
         const insertRes = await gfetch(
-          supabase,
           token,
           `${GCAL}/${calId}/events`,
           { method: "POST", headers: json, body: JSON.stringify(resource) }

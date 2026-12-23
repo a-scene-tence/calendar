@@ -1,33 +1,33 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
-import type { User } from "@supabase/supabase-js";
+
+type SessionInfo = { configured: boolean; loggedIn: boolean; email: string };
 
 export default function AuthButton() {
-  const [supabase] = useState(() => createClient());
-  const [user, setUser] = useState<User | null>(null);
+  const [session, setSession] = useState<SessionInfo | null>(null);
 
   useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getUser().then(({ data }) => setUser(data.user));
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-    });
-    return () => subscription.unsubscribe();
-  }, [supabase]);
+    let active = true;
+    fetch("/api/auth/session")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: SessionInfo | null) => {
+        if (active) setSession(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function signOut() {
-    if (!supabase) return;
-    await supabase.auth.signOut();
-    location.reload();
+    const res = await fetch("/api/auth/logout", { method: "POST" }).catch(() => null);
+    if (res?.ok) location.reload();
   }
 
-  if (!supabase) return null;
+  if (!session?.configured) return null;
 
-  if (!user) {
+  if (!session.loggedIn) {
     return (
       <a
         href="/login"
@@ -41,7 +41,7 @@ export default function AuthButton() {
   return (
     <div className="flex items-center gap-2">
       <span className="text-xs text-gray-400 truncate max-w-[140px]">
-        {user.email}
+        {session.email}
       </span>
       <button
         onClick={signOut}

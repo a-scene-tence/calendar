@@ -1,41 +1,13 @@
-import { createClient } from "@/lib/supabase/server";
-import { refreshGoogleToken } from "@/lib/google-token";
+import { getProviderToken } from "@/lib/auth-token";
+import { gfetch } from "@/lib/google-fetch";
 import { NextRequest, NextResponse } from "next/server";
 
 const HOLIDAY_NAME = "대한민국의 휴일";
 const HOLIDAY_ID_PART = "holiday@group.v.calendar.google.com";
 
 export async function GET(request: NextRequest) {
-  if (
-    !process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  ) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-
-  // 캐시된 refresh 토큰을 우선 사용(만료 임박 시 자동 갱신),
-  // 실패 시 세션의 provider_token(최초 로그인 1시간 이내)으로 폴백.
-  let token = await refreshGoogleToken(supabase);
-  if (!token) token = session?.provider_token ?? null;
-  if (!token) {
-    return NextResponse.json(
-      { error: "No Google token. Re-login required." },
-      { status: 401 }
-    );
-  }
+  const auth = await getProviderToken();
+  if ("error" in auth) return auth.error;
 
   // 표시할 월: ?year=&month=(1-12), 없으면 현재 월. 그리드 앞뒤 주를 위해 ±7일 패딩.
   // 검색: ?q= 가 있으면 현재 기준 ±6개월 범위에서 전 캘린더 검색.
@@ -62,24 +34,15 @@ export async function GET(request: NextRequest) {
     ).toISOString();
   }
 
-  let listRes = await fetch(
-    "https://www.googleapis.com/calendar/v3/users/me/calendarList",
-    { headers: { Authorization: `Bearer ${token}` } }
+  // 401이면 gfetch가 토큰을 강제 갱신해 1회 재시도한다.
+  const { res: listRes, token } = await gfetch(
+    auth.token,
+    "https://www.googleapis.com/calendar/v3/users/me/calendarList"
   );
-
-  // 토큰 만료(401) 시 갱신 후 재시도 1회
   if (listRes.status === 401) {
-    const refreshed = await refreshGoogleToken(supabase);
-    if (!refreshed) {
-      return NextResponse.json(
-        { error: "Token expired. Re-login required." },
-        { status: 401 }
-      );
-    }
-    token = refreshed;
-    listRes = await fetch(
-      "https://www.googleapis.com/calendar/v3/users/me/calendarList",
-      { headers: { Authorization: `Bearer ${token}` } }
+    return NextResponse.json(
+      { error: "Token expired. Re-login required." },
+      { status: 401 }
     );
   }
 
@@ -101,7 +64,7 @@ export async function GET(request: NextRequest) {
     (c: { selected?: boolean }) => c.selected !== false
   );
   // 카테고리 숨김은 더 이상 서버에서 이름으로 하드코딩 제외하지 않는다.
-  // 전체 캘린더를 내려주고, 클라이언트가 hiddenCategories(사용자 설정)로 화면에서만 가린다.
+  // 전체 캘린더를 내려주고, 클라이언트가 hiddenCategories(기기별 localStorage 설정)로 화면에서만 가린다.
   // (관리 패널에서 숨김 토글로 제어 — 숨겨도 검색에는 계속 포함)
 
   // 검색 모드: 전 캘린더에서 q 매칭 일정을 평면 목록으로 반환
@@ -237,32 +200,5 @@ export async function GET(request: NextRequest) {
     })
   );
 
-  // 사용자 지정 카테고리 순서 + 숨김 목록.
-  // 두 컬럼을 독립 조회 — hidden_categories 컬럼 미적용(마이그레이션 전) 환경에서도
-  // category_order가 함께 깨지지 않게 한다.
-  const toStringArray = (v: unknown): string[] =>
-    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-
-  let categoryOrder: string[] = [];
-  let hiddenCategories: string[] = [];
-  try {
-    const { data } = await supabase
-      .from("user_tokens")
-      .select("category_order")
-      .maybeSingle();
-    categoryOrder = toStringArray(data?.category_order);
-  } catch {
-    // 무시 — 빈 배열
-  }
-  try {
-    const { data } = await supabase
-      .from("user_tokens")
-      .select("hidden_categories")
-      .maybeSingle();
-    hiddenCategories = toStringArray(data?.hidden_categories);
-  } catch {
-    // 무시 — 빈 배열(컬럼 미적용 시)
-  }
-
-  return NextResponse.json({ calendars: grouped, categoryOrder, hiddenCategories });
+  return NextResponse.json({ calendars: grouped });
 }

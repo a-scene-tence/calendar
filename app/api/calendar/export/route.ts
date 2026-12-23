@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getProviderToken } from "@/lib/auth-token";
-import { createClient } from "@/lib/supabase/server";
 import { gfetch, readGoogleError } from "@/lib/google-fetch";
 import { buildIcs, type IcsEvent } from "@/lib/ics";
 
@@ -93,7 +92,6 @@ function googleToIcs(items: GoogleEvent[]): IcsEvent[] {
 export async function GET(request: NextRequest) {
   const auth = await getProviderToken();
   if ("error" in auth) return auth.error;
-  const supabase = await createClient();
 
   const calendarId = request.nextUrl.searchParams.get("calendarId");
   if (!calendarId) {
@@ -106,7 +104,6 @@ export async function GET(request: NextRequest) {
   let calendarName = "calendar";
   try {
     const meta = await gfetch(
-      supabase,
       token,
       `${CAL_LIST}/${encodeURIComponent(calendarId)}`
     );
@@ -134,7 +131,6 @@ export async function GET(request: NextRequest) {
     if (pageToken) params.set("pageToken", pageToken);
 
     const r = await gfetch(
-      supabase,
       token,
       `${GCAL}/${encodeURIComponent(calendarId)}/events?${params}`
     );

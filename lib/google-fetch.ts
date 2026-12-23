@@ -1,10 +1,8 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
-import { refreshGoogleToken } from "@/lib/google-token";
+import { getAccessToken } from "@/lib/google-oauth";
 
 // Google API fetch with auto 401 retry (1회). 호출자는 Authorization 헤더를 만들지 말고
 // 토큰을 함수에 위임. init.headers의 다른 헤더는 그대로 보존.
 export async function gfetch(
-  supabase: SupabaseClient,
   token: string,
   url: string,
   init: RequestInit = {}
@@ -17,7 +15,7 @@ export async function gfetch(
 
   let res = await make(token);
   if (res.status === 401) {
-    const fresh = await refreshGoogleToken(supabase, { force: true });
+    const fresh = (await getAccessToken({ force: true })).token;
     if (fresh) {
       token = fresh;
       res = await make(token);

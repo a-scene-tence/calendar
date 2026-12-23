@@ -26,20 +26,16 @@ export default function CalendarManageModal({
   categories,
   categoryOrder,
   onOrderChange,
-  orderSaveError,
   hiddenIds,
   onToggleHidden,
-  hiddenSaveError,
   onClose,
   onChanged,
 }: {
   categories: ManageCalendar[];
   categoryOrder: string[];
   onOrderChange: (newOrder: string[]) => void;
-  orderSaveError?: string | null;
   hiddenIds: string[];
   onToggleHidden: (id: string) => void;
-  hiddenSaveError?: string | null;
   onClose: () => void;
   onChanged: () => void;
 }) {
@@ -360,7 +356,7 @@ export default function CalendarManageModal({
                         }`}
                         aria-label={isHidden ? "표시" : "숨기기"}
                         aria-pressed={isHidden}
-                        title={isHidden ? "이 기기/계정에서 표시" : "화면에서 숨기기"}
+                        title={isHidden ? "화면에 표시" : "화면에서 숨기기"}
                       >
                         <Icon
                           name={isHidden ? "eye-off" : "eye"}
@@ -411,12 +407,6 @@ export default function CalendarManageModal({
         )}
 
         {error && <p className="text-red-500 text-sm mt-3">{error}</p>}
-        {orderSaveError && (
-          <p className="text-red-500 text-sm mt-3">순서 저장 실패: {orderSaveError}</p>
-        )}
-        {hiddenSaveError && (
-          <p className="text-red-500 text-sm mt-3">숨김 저장 실패: {hiddenSaveError}</p>
-        )}
 
         {/* 가져오기 / 내보내기 */}
         <div className="rounded-none bg-gray-50 p-3.5 mt-5">

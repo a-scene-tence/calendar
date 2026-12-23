@@ -115,8 +115,8 @@ function clearPersistedCache() {
   }
 }
 
-// 카테고리 순서도 영속화 → 재시작 시 기본순으로 깜빡인 뒤 점프하지 않고
-// 첫 렌더부터 사용자 지정 순서로 표시(서버 값은 백그라운드로 동기화).
+// 카테고리 순서는 이 기기의 localStorage에만 저장한다(기기 간 공유 없음).
+// 유일한 저장소이므로 세션 만료(401) 때 일정 캐시와 함께 지우지 말 것.
 const ORDER_CACHE_KEY = "calendarCategoryOrder:v1";
 
 function readPersistedOrder(): string[] {
@@ -140,17 +140,7 @@ function writePersistedOrder(order: string[]) {
   }
 }
 
-function clearPersistedOrder() {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(ORDER_CACHE_KEY);
-  } catch {
-    /* noop */
-  }
-}
-
-// 숨긴 카테고리(캘린더 ID) 목록도 영속화 → 재시작 시 깜빡임 없이 숨김 유지.
-// 서버(user_tokens.hidden_categories)가 단일 출처이고 localStorage는 즉시 하이드레이션용 캐시.
+// 숨긴 카테고리(캘린더 ID) 목록도 동일하게 localStorage가 유일한 저장소.
 const HIDDEN_CACHE_KEY = "calendarHiddenCategories:v1";
 
 function readPersistedHidden(): string[] {
@@ -174,15 +164,6 @@ function writePersistedHidden(ids: string[]) {
   }
 }
 
-function clearPersistedHidden() {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(HIDDEN_CACHE_KEY);
-  } catch {
-    /* noop */
-  }
-}
-
 export default function CalendarMonth() {
   // "오늘"을 state로 보관 — 낡은 SSR/SW 캐시가 와도 마운트 직후 실제 오늘로 보정.
   // 자정 롤오버나 백그라운드 탭 복귀 시 visibilitychange/focus로 갱신.
@@ -197,13 +178,11 @@ export default function CalendarMonth() {
     readPersistedOrder()
   );
   const [selectMode, setSelectMode] = useState<"single" | "multi">("single");
-  const [orderSaveError, setOrderSaveError] = useState<string | null>(null);
   const [visibleIds, setVisibleIds] = useState<Set<string>>(new Set());
   // 숨긴 카테고리(캘린더 ID). 화면(칩·그리드)에서만 가리고 검색에는 계속 포함.
   const [hiddenCategories, setHiddenCategories] = useState<Set<string>>(
     () => new Set(readPersistedHidden())
   );
-  const [hiddenSaveError, setHiddenSaveError] = useState<string | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(todayKey);
   const [status, setStatus] = useState<Status>("loading");
@@ -215,8 +194,6 @@ export default function CalendarMonth() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [searching, setSearching] = useState(false);
 
-  const orderSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingOrderRef = useRef<string[] | null>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const monthCache = useRef<Map<string, Calendar[]>>(new Map());
   // 첫 렌더에서 localStorage 캐시로 1회 지연 초기화(재시작 시 즉시 표시용).
@@ -230,34 +207,10 @@ export default function CalendarMonth() {
   const viewDateRef = useRef(viewDate);
   viewDateRef.current = viewDate;
 
-  const flushOrderSave = useCallback(async () => {
-    if (!orderSaveTimer.current || !pendingOrderRef.current) return;
-    clearTimeout(orderSaveTimer.current);
-    orderSaveTimer.current = null;
-    const body = JSON.stringify({ categoryOrder: pendingOrderRef.current });
-    pendingOrderRef.current = null;
-    try {
-      const res = await fetch("/api/user/preferences", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body,
-      });
-      if (!res.ok) {
-        const j = (await res.json().catch(() => ({}))) as { error?: string };
-        setOrderSaveError(j.error ?? `순서 저장 실패 (${res.status})`);
-      } else {
-        setOrderSaveError(null);
-      }
-    } catch {
-      setOrderSaveError("순서 저장 실패 (네트워크 오류)");
-    }
-  }, []);
-
   const fetchMonth = useCallback(
     async (
       year: number,
-      month: number,
-      opts: { withOrder?: boolean } = {}
+      month: number
     ): Promise<{ ok: boolean; unauthorized?: boolean }> => {
       const key = `${year}-${month}`;
       if (inflight.current.has(key)) return { ok: true };
@@ -270,14 +223,6 @@ export default function CalendarMonth() {
         const cals: Calendar[] = data.calendars ?? [];
         monthCache.current.set(key, cals);
         writePersistedCache(monthCache.current);
-        if (opts.withOrder && Array.isArray(data.categoryOrder)) {
-          setCategoryOrder(data.categoryOrder);
-          writePersistedOrder(data.categoryOrder);
-        }
-        if (opts.withOrder && Array.isArray(data.hiddenCategories)) {
-          setHiddenCategories(new Set(data.hiddenCategories as string[]));
-          writePersistedHidden(data.hiddenCategories as string[]);
-        }
         const vd = viewDateRef.current;
         if (vd.year === year && vd.month === month) {
           setCalendars(cals);
@@ -293,8 +238,7 @@ export default function CalendarMonth() {
   );
 
   const load = useCallback(
-    async (opts: { withOrder?: boolean } = {}) => {
-      if (opts.withOrder) await flushOrderSave();
+    async () => {
       const { year, month } = viewDateRef.current;
       const key = `${year}-${month}`;
       const cached = monthCache.current.get(key);
@@ -302,21 +246,17 @@ export default function CalendarMonth() {
         // SWR: 캐시 즉시 표시 후 백그라운드 재검증.
         setCalendars(cached);
         setStatus("ok");
-        const res = await fetchMonth(year, month, opts);
+        const res = await fetchMonth(year, month);
         if (res.unauthorized) {
           clearPersistedCache();
-          clearPersistedOrder();
-          clearPersistedHidden();
           setStatus("unauthorized");
         }
         return;
       }
       setStatus("loading");
-      const res = await fetchMonth(year, month, opts);
+      const res = await fetchMonth(year, month);
       if (res.unauthorized) {
         clearPersistedCache();
-        clearPersistedOrder();
-        clearPersistedHidden();
         setStatus("unauthorized");
         return;
       }
@@ -326,7 +266,7 @@ export default function CalendarMonth() {
       }
       setStatus("ok");
     },
-    [fetchMonth, flushOrderSave]
+    [fetchMonth]
   );
 
   // "오늘" 키를 마운트·가시성 복귀·포커스 시 KST 기준으로 재계산.
@@ -342,10 +282,8 @@ export default function CalendarMonth() {
     };
   }, []);
 
-  const didInitRef = useRef(false);
   useEffect(() => {
-    void load({ withOrder: !didInitRef.current });
-    didInitRef.current = true;
+    void load();
     // 인접월 백그라운드 프리페치(상태는 건드리지 않음 — fetchMonth가 viewDate 가드).
     const { year, month } = viewDate;
     const prev = month === 1 ? { y: year - 1, m: 12 } : { y: year, m: month - 1 };
@@ -483,44 +421,19 @@ export default function CalendarMonth() {
     }
   }
 
-  // 카테고리 숨김/표시 토글(낙관적: 즉시 화면 반영 + 서버 저장). 숨김은 화면에서만 가림.
+  // 카테고리 숨김/표시 토글. 숨김은 화면에서만 가림.
   function toggleHidden(calId: string) {
-    setHiddenSaveError(null);
-    setHiddenCategories((prev) => {
-      const next = new Set(prev);
-      if (next.has(calId)) next.delete(calId);
-      else next.add(calId);
-      const ids = [...next];
-      writePersistedHidden(ids);
-      void (async () => {
-        try {
-          const res = await fetch("/api/user/preferences", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ hiddenCategories: ids }),
-          });
-          if (!res.ok) {
-            const j = (await res.json().catch(() => ({}))) as { error?: string };
-            setHiddenSaveError(j.error ?? `숨김 저장 실패 (${res.status})`);
-          }
-        } catch {
-          setHiddenSaveError("숨김 저장 실패 (네트워크 오류)");
-        }
-      })();
-      return next;
-    });
+    const next = new Set(hiddenCategories);
+    if (next.has(calId)) next.delete(calId);
+    else next.add(calId);
+    setHiddenCategories(next);
+    writePersistedHidden([...next]);
   }
 
-  // 사용자 지정 카테고리 순서 갱신(낙관적: 즉시 반영 + 디바운스 백그라운드 저장)
+  // 사용자 지정 카테고리 순서 갱신
   function handleOrderChange(newOrder: string[]) {
     setCategoryOrder(newOrder);
     writePersistedOrder(newOrder);
-    setOrderSaveError(null);
-    pendingOrderRef.current = newOrder;
-    if (orderSaveTimer.current) clearTimeout(orderSaveTimer.current);
-    orderSaveTimer.current = setTimeout(() => {
-      void flushOrderSave();
-    }, 250);
   }
 
   const gridDays = useMemo(
@@ -1125,15 +1038,13 @@ export default function CalendarMonth() {
           categories={manageCategories}
           categoryOrder={categoryOrder}
           onOrderChange={handleOrderChange}
-          orderSaveError={orderSaveError}
           hiddenIds={[...hiddenCategories]}
           onToggleHidden={toggleHidden}
-          hiddenSaveError={hiddenSaveError}
           onClose={() => setManageOpen(false)}
           onChanged={() => {
             monthCache.current.clear();
             clearPersistedCache(); // 카테고리 변경 후 stale 일정 캐시가 재시작에 남지 않게
-            void load({ withOrder: true });
+            void load();
           }}
         />
       )}

@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getProviderToken } from "@/lib/auth-token";
-import { createClient } from "@/lib/supabase/server";
 import { gfetch, readGoogleError } from "@/lib/google-fetch";
 
 const GCAL = "https://www.googleapis.com/calendar/v3/calendars";
@@ -37,7 +36,6 @@ async function failJson(res: Response, fallback: string) {
 export async function POST(request: NextRequest) {
   const auth = await getProviderToken();
   if ("error" in auth) return auth.error;
-  const supabase = await createClient();
 
   const body = (await request.json()) as {
     summary?: string;
@@ -48,7 +46,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "이름을 입력하세요." }, { status: 400 });
   }
 
-  const { res: createRes, token } = await gfetch(supabase, auth.token, GCAL, {
+  const { res: createRes, token } = await gfetch(auth.token, GCAL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ summary }),
@@ -59,7 +57,6 @@ export async function POST(request: NextRequest) {
   const bg = body.backgroundColor ? normalizeHex(body.backgroundColor) : null;
   if (bg) {
     await gfetch(
-      supabase,
       token,
       `${CAL_LIST}/${encodeURIComponent(created.id)}?colorRgbFormat=true`,
       {
@@ -78,7 +75,6 @@ export async function POST(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   const auth = await getProviderToken();
   if ("error" in auth) return auth.error;
-  const supabase = await createClient();
 
   const body = (await request.json()) as {
     calendarId?: string;
@@ -93,7 +89,6 @@ export async function PATCH(request: NextRequest) {
 
   if (typeof body.summary === "string" && body.summary.trim()) {
     const r = await gfetch(
-      supabase,
       token,
       `${GCAL}/${encodeURIComponent(body.calendarId)}`,
       {
@@ -109,7 +104,6 @@ export async function PATCH(request: NextRequest) {
   const bg = body.backgroundColor ? normalizeHex(body.backgroundColor) : null;
   if (bg) {
     const r = await gfetch(
-      supabase,
       token,
       `${CAL_LIST}/${encodeURIComponent(body.calendarId)}?colorRgbFormat=true`,
       {
@@ -129,7 +123,6 @@ export async function PATCH(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const auth = await getProviderToken();
   if ("error" in auth) return auth.error;
-  const supabase = await createClient();
 
   const { calendarId } = (await request.json()) as { calendarId?: string };
   if (!calendarId) {
@@ -137,7 +130,6 @@ export async function DELETE(request: NextRequest) {
   }
 
   const { res } = await gfetch(
-    supabase,
     auth.token,
     `${GCAL}/${encodeURIComponent(calendarId)}`,
     { method: "DELETE" }

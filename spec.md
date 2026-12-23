@@ -42,7 +42,7 @@ Google 캘린더 기반 **개인 일정 관리 웹앱**. 삼성 캘린더를 구
 | 호스팅 | **Cloudflare Pages + Workers** (어댑터 `@opennextjs/cloudflare`) |
 | 모바일 제공 | **PWA 설치형** (manifest + service worker) |
 | 캘린더 | 삼성 캘린더 → 구글 동기화 → **Google Calendar API**(읽기/쓰기) |
-| 인증/토큰 | **Supabase** (Auth + `user_tokens`에 Google refresh_token 저장) |
+| 인증/토큰 | **Google OAuth 직접 연동** + 암호화 httpOnly 쿠키에 토큰 저장(DB 없음) |
 
 ### 데이터 흐름
 
@@ -53,37 +53,24 @@ Google 캘린더 기반 **개인 일정 관리 웹앱**. 삼성 캘린더를 구
                                               v
 [Next.js (Cloudflare)] <--> [브라우저/PWA]
         ^
-        |  서버에서만 시크릿/토큰 취급 (Supabase: 인증 + refresh_token)
+        |  서버에서만 시크릿/토큰 취급 (암호화 쿠키: refresh_token)
 ```
 
 - 시크릿(Google client secret 등)은 **서버(API Route / Cloudflare 환경변수)** 에서만 사용.
   클라이언트 번들에 포함 금지.
 
-## 4. 데이터 저장 (Supabase)
+## 4. 데이터 저장 (DB 없음)
 
-가계부 기능 제거로 앱 데이터 테이블은 사용하지 않는다. Supabase는 **인증(구글 로그인)** 과
-**Google refresh_token 저장**에만 사용.
-
-### `user_tokens`
-```sql
-create table user_tokens (
-  user_id uuid primary key references auth.users(id) on delete cascade,
-  google_refresh_token text not null,
-  updated_at timestamptz default now()
-);
-alter table user_tokens enable row level security;
-create policy "own_token" on user_tokens
-  using (auth.uid() = user_id) with check (auth.uid() = user_id);
-```
-- RLS: 본인 행만 접근(`auth.uid() = user_id`).
-- 일정 데이터는 Supabase에 저장하지 않고 매 요청 시 Google Calendar API에서 읽는다.
+- 일정·카테고리: 저장하지 않고 매 요청 시 Google Calendar API에서 읽고 쓴다.
+- Google 토큰: AES-GCM으로 암호화한 httpOnly 쿠키(`lib/session.ts`).
+- 카테고리 순서·숨김, 월별 일정 캐시: 기기별 `localStorage`(기기 간 공유 없음).
 
 ## 5. 인증 & 보안
 
-- **Supabase Auth(구글 로그인)** 단일 로그인. 구글 로그인 시 Calendar 스코프를 함께 요청해
+- **구글 로그인(OAuth 2.0 코드 플로우 + PKCE)** 단일 로그인. 구글 로그인 시 Calendar 스코프를 함께 요청해
   캘린더 읽기/쓰기 토큰 확보.
 - Google OAuth 스코프: `https://www.googleapis.com/auth/calendar`.
-- `access_type=offline` + `prompt=consent`로 refresh_token 확보 → `user_tokens`에 저장,
+- `access_type=offline` + `prompt=consent`로 refresh_token 확보 → 암호화 쿠키에 저장,
   서버에서 만료 시 갱신. 액세스 토큰을 클라이언트에 노출하지 않음.
 - 시크릿 보관: 로컬은 `.env.local`(커밋 금지), 배포는 Cloudflare 환경변수/Secrets.
 
@@ -114,8 +101,8 @@ create policy "own_token" on user_tokens
 
 ## 9. 로드맵
 
-1. 스캐폴딩: Next.js + PWA + Cloudflare 어댑터 + Supabase 클라이언트. ✅
-2. Supabase Auth(구글 로그인) + refresh_token 저장/갱신. ✅
+1. 스캐폴딩: Next.js + PWA + Cloudflare 어댑터. ✅
+2. 구글 로그인 + refresh_token 저장/갱신. ✅
 3. 월 그리드 캘린더(Google Calendar API), 다일 막대, 일정 추가/수정. ✅
 4. 전체 기간 검색, 년/월 드롭다운, 카테고리 관리·표시 선택. ✅
 5. PWA 마감(설치/오프라인) + Cloudflare 배포.

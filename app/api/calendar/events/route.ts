@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { getProviderToken } from "@/lib/auth-token";
-import { createClient } from "@/lib/supabase/server";
 import { gfetch, readGoogleError } from "@/lib/google-fetch";
 
 const TIME_ZONE = "Asia/Seoul";
@@ -53,7 +51,6 @@ function buildEventResource(body: EventBody) {
 // 반복 이벤트의 한 인스턴스 ID를 얻는다(originalStartTime이 매개변수와 일치하는 항목).
 // Google: GET events/{recurringEventId}/instances?originalStart=<RFC3339 or YYYY-MM-DD>
 async function resolveInstanceId(
-  supabase: SupabaseClient,
   token: string,
   calendarId: string,
   recurringEventId: string,
@@ -63,7 +60,7 @@ async function resolveInstanceId(
     `${GCAL}/${encodeURIComponent(calendarId)}/events/` +
     `${encodeURIComponent(recurringEventId)}/instances` +
     `?originalStart=${encodeURIComponent(originalStartTime)}&maxResults=2`;
-  const { res } = await gfetch(supabase, token, url);
+  const { res } = await gfetch(token, url);
   if (!res.ok) return null;
   const data = (await res.json()) as { items?: Array<{ id?: string }> };
   return data.items?.[0]?.id ?? null;
@@ -81,7 +78,6 @@ async function failJson(res: Response, fallback: string) {
 export async function POST(request: NextRequest) {
   const auth = await getProviderToken();
   if ("error" in auth) return auth.error;
-  const supabase = await createClient();
 
   const body = await request.json();
   const { calendarId, ...rest } = body as EventBody & { calendarId?: string };
@@ -97,7 +93,6 @@ export async function POST(request: NextRequest) {
   }
 
   const { res } = await gfetch(
-    supabase,
     auth.token,
     `${GCAL}/${encodeURIComponent(calendarId)}/events`,
     {
@@ -113,7 +108,6 @@ export async function POST(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   const auth = await getProviderToken();
   if ("error" in auth) return auth.error;
-  const supabase = await createClient();
 
   const body = await request.json();
   const {
@@ -147,7 +141,6 @@ export async function PATCH(request: NextRequest) {
       );
     }
     const id = await resolveInstanceId(
-      supabase,
       auth.token,
       calendarId,
       recurringEventId,
@@ -171,7 +164,6 @@ export async function PATCH(request: NextRequest) {
   }
 
   const { res } = await gfetch(
-    supabase,
     auth.token,
     `${GCAL}/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(targetEventId)}`,
     {
@@ -187,7 +179,6 @@ export async function PATCH(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const auth = await getProviderToken();
   if ("error" in auth) return auth.error;
-  const supabase = await createClient();
 
   const { calendarId, eventId, scope, recurringEventId, originalStartTime } =
     (await request.json()) as {
@@ -213,7 +204,6 @@ export async function DELETE(request: NextRequest) {
       );
     }
     const id = await resolveInstanceId(
-      supabase,
       auth.token,
       calendarId,
       recurringEventId,
@@ -229,7 +219,6 @@ export async function DELETE(request: NextRequest) {
   }
 
   const { res } = await gfetch(
-    supabase,
     auth.token,
     `${GCAL}/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(targetEventId)}`,
     { method: "DELETE" }
